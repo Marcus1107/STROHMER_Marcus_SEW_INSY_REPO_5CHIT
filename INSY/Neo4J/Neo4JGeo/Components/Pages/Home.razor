@@ -1,0 +1,165 @@
+@page "/"
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+@using System.Globalization
+@using Neo4JGeo.Models
+@using Neo4JGeo.Services
+@inject GeoService Database
+@inject ILogger<Home> Logger
+
+<PageTitle>Neo4JGeo · Städte & Wege</PageTitle>
+
+<main>
+    <header><div><span class="eyebrow">NEO4JGEO</span><h1>Städte &amp; Wege</h1></div><span class="source">Österreich · geografischer Graph</span></header>
+    <p class="intro">Wähle zwei Städte. Die rote Linie zeigt den kürzesten Weg durch das KNN-Netz.</p>
+    <form @onsubmit="Search" @onsubmit:preventDefault>
+        <label>Von<input @bind="origin" list="city-options" required disabled="@loading" /></label>
+        <label>Nach<input @bind="destination" list="city-options" required disabled="@loading" /></label>
+        <label class="neighbors">Nachbarn (k)
+            <select @bind="k" @bind:after="Rebuild" disabled="@loading">
+                @for (var value = 1; value <= Math.Min(6, cities.Count - 1); value++)
+                {
+                    <option value="@value">@value</option>
+                }
+            </select>
+        </label>
+        <button disabled="@(loading || cities.Count == 0)">Weg anzeigen</button>
+    </form>
+    <datalist id="city-options">
+        @foreach (var city in cities) { <option value="@city.Name" /> }
+    </datalist>
+    <p role="status" class="status">@status</p>
+    @if (failed)
+    {
+        <button class="secondary" @onclick="LoadAsync">Erneut verbinden</button>
+    }
+    @if (cities.Count > 0)
+    {
+        <section class="canvas-panel" aria-label="Städte und KNN-Verbindungen">
+            <div class="canvas-heading"><strong>@cities.Count Städte · @edges.Count Verbindungen</strong><span><i></i> KNN-Netz <i class="red"></i> Gewählter Weg</span></div>
+            <div class="scroll">
+                <div class="graph">
+                    @foreach (var edge in edges)
+                    {
+                        <div class="edge @(IsRouteEdge(edge) ? "selected" : "")" style="@EdgeStyle(edge)"
+                             title="@($"{cities[edge.From].Name} – {cities[edge.To].Name}: {edge.Kilometers:0.0} km")"></div>
+                    }
+                    @for (var index = 0; index < cities.Count; index++)
+                    {
+                        var city = cities[index];
+                        var position = Position(city);
+                        <div class="city @(route?.Stops.Contains(index) == true ? "on-route" : "")"
+                             style="@($"left:{Number(position.X / 9)}%;top:{Number(position.Y / 4.4)}%")">
+                            <span class="dot" title="@($"{city.Latitude:0.0000}° N, {city.Longitude:0.0000}° O")"></span>
+                            <span class="city-name">@city.Name</span>
+                        </div>
+                    }
+                </div>
+            </div>
+            <div class="caption">Positionen nach Geo-Koordinaten · Entfernungen als Luftlinie · Verbindungen in beide Richtungen</div>
+        </section>
+    }
+    @if (route is not null)
+    {
+        <section class="route-result">
+            <div><span class="eyebrow">GEWÄHLTER WEG</span><h2>@string.Join(" → ", route.Stops.Select(index => cities[index].Name))</h2></div>
+            <strong>@route.Kilometers.ToString("0.0") <small>km</small></strong>
+        </section>
+    }
+    <details>
+        <summary>Wie wird der Weg berechnet?</summary>
+        <p>Jede Stadt wird mit ihren k nächsten Nachbarn verbunden. Die Haversine-Formel berechnet dazu die Luftlinie aus Breiten- und Längengraden. Eine Verbindung ist in beide Richtungen befahrbar, daher kann eine Stadt mehr als k Verbindungen haben.</p>
+        <p>Dijkstra findet auf diesem Netz den Weg mit der geringsten Summe der Entfernungen. Bei kleinem k können getrennte Gruppen entstehen.</p>
+        <p>Die gerundeten Beispielkoordinaten werden beim ersten Laden als GeoCity-Knoten mit einer geografischen location-Eigenschaft in Neo4j angelegt. KNN und Wegsuche laufen in C#.</p>
+    </details>
+</main>
+
+@code {
+    private List<City> cities = [];
+    private List<Connection> edges = [];
+    private GeoRoute? route;
+    private string origin = "Graz";
+    private string destination = "Linz";
+    private int k = 3;
+    private bool loading = true;
+    private bool failed;
+    private string status = "Städte werden aus Neo4j geladen …";
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        loading = true;
+        failed = false;
+        status = "Städte werden aus Neo4j geladen …";
+        try
+        {
+            cities = await Database.LoadAsync();
+            Rebuild();
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Geodaten konnten nicht geladen werden.");
+            failed = true;
+            status = "Neo4j konnte nicht geladen werden. Prüfe Docker, den Container neo4j und Neo4j:Password in den User Secrets.";
+        }
+        finally { loading = false; }
+    }
+
+    private void Rebuild()
+    {
+        edges = GeoAlgorithms.BuildKnn(cities, k);
+        route = null;
+        status = "Alle Städte sind sichtbar. Wähle Start und Ziel.";
+    }
+
+    private void Search()
+    {
+        route = null;
+        var from = cities.FindIndex(city => city.Name.Equals(origin.Trim(), StringComparison.OrdinalIgnoreCase));
+        var to = cities.FindIndex(city => city.Name.Equals(destination.Trim(), StringComparison.OrdinalIgnoreCase));
+        if (from < 0 || to < 0)
+        {
+            status = "Bitte zwei Städtenamen aus der Vorschlagsliste eingeben.";
+            return;
+        }
+        route = GeoAlgorithms.FindRoute(cities.Count, edges, from, to);
+        status = route is null ? "Kein Weg gefunden. Erhöhe k, um mehr Nachbarn zu verbinden."
+            : from == to ? "Start und Ziel sind gleich. Die Strecke beträgt 0 km."
+            : "Der berechnete Weg ist rot markiert.";
+    }
+
+    private bool IsRouteEdge(Connection edge)
+    {
+        if (route is null) return false;
+        return route.Stops.Zip(route.Stops.Skip(1)).Any(pair =>
+            (pair.First == edge.From && pair.Second == edge.To) ||
+            (pair.First == edge.To && pair.Second == edge.From));
+    }
+
+    private (double X, double Y) Position(City city)
+    {
+        const double longitudeScale = 0.675;
+        var minLongitude = cities.Min(item => item.Longitude);
+        var maxLongitude = cities.Max(item => item.Longitude);
+        var minLatitude = cities.Min(item => item.Latitude);
+        var maxLatitude = cities.Max(item => item.Latitude);
+        var width = Math.Max((maxLongitude - minLongitude) * longitudeScale, 0.01);
+        var height = Math.Max(maxLatitude - minLatitude, 0.01);
+        var scale = Math.Min(780 / width, 330 / height);
+        return (60 + (780 - width * scale) / 2 + (city.Longitude - minLongitude) * longitudeScale * scale,
+                55 + (330 - height * scale) / 2 + (maxLatitude - city.Latitude) * scale);
+    }
+
+    private string EdgeStyle(Connection edge)
+    {
+        var a = Position(cities[edge.From]);
+        var b = Position(cities[edge.To]);
+        var length = Math.Sqrt(Math.Pow(b.X - a.X, 2) + Math.Pow(b.Y - a.Y, 2));
+        var angle = Math.Atan2(b.Y - a.Y, b.X - a.X) * 180 / Math.PI;
+        return $"left:{Number(a.X / 9)}%;top:{Number(a.Y / 4.4)}%;width:{Number(length / 9)}cqw;transform:rotate({Number(angle)}deg)";
+    }
+
+    private static string Number(double value) => value.ToString("0.###", CultureInfo.InvariantCulture);
+}
+
+
