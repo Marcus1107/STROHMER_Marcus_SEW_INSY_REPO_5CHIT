@@ -21,7 +21,7 @@ i.red { background: #d93646; }
 .scroll { container-type: inline-size; }
 .graph { position: relative; width: 100%; aspect-ratio: 900 / 440; margin: auto; background-image: radial-gradient(#d8e5df 1px, transparent 1px); background-size: 24px 24px; }
 .edge { position: absolute; height: 2px; background: #b5cdc2; transform-origin: 0 50%; z-index: 1; }
-.edge.selected { background: #d93646; height: 4px; z-index: 2; }
+.edge.selected { background: #abcdef; height: 4px; z-index: 2; }
 .city { position: absolute; transform: translate(-50%, -50%); z-index: 3; width: 22px; height: 22px; }
 .dot { display: block; width: 22px; height: 22px; box-sizing: border-box; border-radius: 50%; background: #d9ede3; border: 3px solid #34735b; }
 .city-name { position: absolute; top: 27px; left: 50%; transform: translateX(-50%); white-space: nowrap; font-size: 12px; font-weight: 650; background: #f8fbf9ed; padding: 2px 5px; border-radius: 4px; }

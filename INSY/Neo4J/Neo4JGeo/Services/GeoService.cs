@@ -22,6 +22,8 @@ public class GeoService(IConfiguration configuration)
         new("Villach", 46.6111, 13.8558)
     ];
 
+    
+    //Städte in Neo4j gespeichert
     public async Task<List<City>> LoadAsync()
     {
         var password = configuration["Neo4j:Password"]
